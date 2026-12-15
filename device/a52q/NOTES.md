@@ -1,11 +1,70 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Samsung Galaxy A52 4G (`a52q`, `SM-A525F/DS`) Bring-Up Notes
 
+> **Warning for the next owner:** Unlocking the bootloader and flashing a custom `BOOT` image on Samsung Galaxy A52 (`SM-A525F`) **permanently blows Samsung's Knox e-fuse** (`0x1`). Samsung Pay, Secure Folder, and Knox-dependent features cannot be restored even if stock firmware is flashed back later. Always take a full read-only backup of all non-`userdata` / non-`super` UFS partitions off-device before writing anything.
+
 Newest first. All `[V]` entries were observed on real `SM-A525F/DS` (`a52qnseea`, stock Android 14 / One UI 6 bootloader) hardware running mainline kernel `6.14.7-sm7125+` (`sm7125-mainline/linux` tag `sm7125-6.14.7-r2`) and Arch Linux ARM (`aarch64`).
 
 ---
 
-## 2026-12-15 — Initial Mainline Boot, 90 Hz OLED + Adreno 618, Wi-Fi, Bluetooth, and Full UFS Root
+## 2026-12-15 (Update 2) — UFS Storage Guard, Full Partition Backup, Way Back, and `omamobile-shell`
+
+### 1. UFS Storage Guard (`blockdev --setro`) and Unmounted `persist` `[V]`
+
+- Updated the `a52-subparts` `mkinitcpio` hook (`/etc/initcpio/hooks/a52-subparts`, installed with `add_binary blockdev` and `/etc/mkinitcpio.conf.d/zzz-a52q.conf` so `omarchy-settings` drop-ins do not override `HOOKS`) to run `blockdev --setro` on **every UFS partition except `userdata`** (75 partitions across LUNs `sda`–`sdf`, including `efs`, `sec_efs`, `persist`, `modemst1`, `modemst2`, `fsc`, `fsg`, `param`, `steady`, `super`, `boot`, `dtbo`, `vbmeta`) and on every non-`userdata` whole LUN (`sdb`–`sdf`), **before** attaching the `userdata` loop device or mounting any filesystem.
+- Removed `persist` from `FW_PARTITIONS` in `/usr/bin/msm-firmware-loader.sh` so `persist` is never mounted (avoiding any ext4 journal replay). Verified `/run/msm-firmware-loader/mnt/` contains only `apnhlos`, `bluetooth`, `dsp`, `modem`, and `vendor` (none writable).
+- Rebuilt `/boot/initramfs-sm7125.img`, rebooted cleanly, and verified with `tools/phone-smoke --here`:
+  - `storage guard (required)`: **`ok` (`76 partitions; only userdata writable`)**
+  - `session (required)`: **`ok` (`Hyprland and the Omarchy shell running`)**
+  - `lock`: **`ok` (`PAM file present`)**
+  - `Wi-Fi`: **`ok` (`wld0 on ath10k_snoc, link up`)**
+  - `Bluetooth`: **`ok` (`hci0, powered true`)**
+  - `display` / `GPU` / `touch` / `buttons` / `battery` / `sound cards` / `USB gadget` / `thermal`: all **`ok`**.
+
+### 2. Full `omamobile-shell` Phone UI (`0.2.180-1`) and `omarchy` (`4.5.0-3`) `[V]`
+
+- Installed `omamobile/omarchy` (`4.5.0-3`), `omamobile/omarchy-settings` (`4.5.0-3`), `omamobile/hyprland` (`0.57.0-3.7`), `omamobile-omarchy` (`0.1.62-1`, all 38 touch patches applied cleanly + `/etc/pam.d/omarchy-lock-password`), `omamobile-shell` (`0.2.180-1`), `omamobile-owl-widgets` (`0.1.3-1`), `omamobile-apps` (`0.2.4-1`), `uwsm`, and `sddm` (autologin to `/usr/local/share/wayland-sessions/omarchy.desktop`).
+- Installed `qt6-imageformats` (`6.12.1-1`) so Quickshell decodes `.webp` Omarchy wallpapers cleanly (without it, `omarchy-background` renders black on `.webp` wallpapers).
+- Raising the Adreno 618 `devfreq` floor (`5000000.gpu/min_freq` from `180 MHz` to `430 MHz`) noticeably reduced gesture jitter at `90 Hz`; both `1080×2400 @ 90 Hz` and `1080×2400 @ 60 Hz` modes switch cleanly via `~/.config/hypr/monitors.lua`.
+
+### 3. Read-Only Partition Backup (Off-GitHub) `[V]`
+
+- Backed up all **74 UFS partitions** across all 6 LUNs (`sda`–`sdf`) excluding `userdata` (`sda31`) and `super` (`sda25`) — including `efs`, `sec_efs`, `persist`, `modemst1`, `modemst2`, `fsc`, `fsg`, `param`, `steady`, `xbl`, `abl`, `tz`, `modem`, `dsp`, `apnhlos`, `recovery`, `vbmeta`, `boot`, `dtbo` — to local private storage (`3.1 GiB`, mode `0700` dir / `0400` files, kept off GitHub).
+- Every partition was set read-only (`blockdev --setro`) prior to reading and verified 100% by comparing `sha256sum` computed on the phone against `sha256sum` computed on the host (`diff -u SHA256SUMS.phone SHA256SUMS.local` empty across all 74 files).
+
+### 4. Write Ledger (All Partitions Written So Far) `[V]`
+
+Every write performed on this `SM-A525F/DS` (`<serial>`) on `2026-12-15`:
+
+| Date (UTC) | Partition | Tool & Command | Image Source / Provenance |
+| --- | --- | --- | --- |
+| 2026-12-15 | `VBMETA` (`sde20`) | `heimdall flash --resume --VBMETA vbmeta-lineage.img --DTBO emptyDTBO.img --BOOT u-boot-a52q.img` (Heimdall `v2.2.2`, Download Mode) | Official LineageOS 24.0 `a52q` build `20261214` `vbmeta.img` (`8,192` B, AVB `flags=3`) |
+| 2026-12-15 | `DTBO` (`sda21`) | Same `heimdall flash` invocation above | `map220v/postmarket_samsung_a72q` release `dtbo` `emptyDTBO.img` (`25,165,824` B = `6144` × `4096` B, verified against device PIT `DTBO` block count `6144`) |
+| 2026-12-15 | `BOOT` (`sda19`) | Same `heimdall flash` invocation above | Locally built from `sm7125-mainline/u-boot` branch `next` (commit `ebde829c`, `qcom_defconfig qcom-phone.config`, `DEVICE_TREE=qcom/sm7125-samsung-a52q`, packed via `mkbootimg`, `663,552` B) |
+| 2026-12-15 | `userdata` (`sda31`) | U-Boot `ums 0 scsi 0` on phone; host `dd if=a52-omarchy-raw.img of=/dev/disk/by-partlabel/userdata bs=4M conv=fsync` (guarded script verified `MODEL="UMS disk 0"` and `LOG-SEC=4096`); followed by two read-write mounts of nested subpartitions (`p1` EFI to swap `vmlinuz-sm7125` to uncompressed PE-COFF `Image`, `p2` root to fix `monitors.lua` and `10-usb0-a52.network`) via `losetup --sector-size 4096 --partscan /dev/disk/by-partlabel/userdata` | Locally built 4096-byte-sector GPT image containing Arch Linux ARM `aarch64` + locally compiled `sm7125-mainline/linux` (`sm7125-6.14.7-r2`) |
+
+**U-Boot UMS confirmation:** Although U-Boot's `ums 0 scsi 0` exposes all of UFS LUN 0 (`sda`) to the host, **only `/dev/disk/by-partlabel/userdata` (`sda31`) was opened for writing or written through UMS** — every host script explicitly resolved `/dev/disk/by-partlabel/userdata` and refused any other device. No other partition (`efs`, `sec_efs`, `persist`, `modemst1/2`, `fsc`, `fsg`, `super`, `recovery`, `xbl`, `abl`, `tz`, etc.) was written.
+
+### 5. Way Back to Stock Android (Restore Procedure) `[I]`
+
+*Status: documented below, **not yet tested** on this phone.*
+
+1. Obtain the matching stock Samsung `SM-A525F` (`a52qnseea`, Android 14 / One UI 6, matching or newer bootloader revision) firmware package (4-file `AP`/`BL`/`CP`/`CSC` tarballs).
+2. Extract `boot.img.lz4`, `dtbo.img.lz4`, and `vbmeta.img.lz4` from the stock `AP_*.tar.md5` archive and decompress them with `lz4 -d` to raw `boot.img`, `dtbo.img`, and `vbmeta.img`. *(Alternatively, for a full stock restore, extract `super.img` and `userdata.img` as well, or let stock recovery format `userdata` after restoring `BOOT`/`DTBO`/`VBMETA`.)*
+3. Enter **Samsung Download Mode**: power off completely, unplug USB, hold **Volume Up + Volume Down**, plug in USB while holding both volume keys, then short-press **Volume Up** on the blue warning screen.
+4. Verify connection and PIT names (`heimdall detect`), then flash stock `VBMETA`, `DTBO`, and `BOOT` back in one session:
+   ```sh
+   heimdall flash \
+     --VBMETA vbmeta.img \
+     --DTBO dtbo.img \
+     --BOOT boot.img
+   ```
+5. On reboot, enter Samsung stock recovery (**Volume Up + Power** with USB connected) and select **Wipe data / factory reset** so stock Android recreates encrypted `userdata` cleanly.
+6. Note that `efs`, `sec_efs`, `persist`, `modemst1/2`, `fsc`, `fsg`, and `super` were never modified, and the offline SHA256-verified backup holds raw copies of all 74 non-`userdata`/non-`super` partitions.
+
+---
+
+## 2026-12-15 (Initial Bring-Up) — Mainline Boot, 90 Hz OLED + Adreno 618, Wi-Fi, Bluetooth, and Full UFS Root
 
 ### 1. Boot Chain (U-Boot UEFI + `systemd-boot`) `[V]`
 
@@ -16,29 +75,29 @@ Newest first. All `[V]` entries were observed on real `SM-A525F/DS` (`a52qnseea`
   - `BOOT`: `u-boot-a52q.img` (`663,552` B).
 - **Booting Linux from `userdata`:**
   - U-Boot detects Samsung UFS (`scsi 0`, 118.5 GB, `4096`-byte logical sectors) and creates `blkmap 0` over `userdata` (`sda31`, 106.5 GB).
-  - U-Boot's `fastboot` targets `mmc`, not `scsi` (UFS), so writing `userdata` is done via U-Boot's built-in **USB Mass Storage** menu item (`ums 0 scsi 0`), which exposes UFS directly over USB at 4096-byte sectors.
+  - U-Boot's `fastboot` targets `mmc`, not `scsi` (UFS), so writing `userdata` used U-Boot's **USB Mass Storage** menu item (`ums 0 scsi 0`), which exposes UFS over USB at 4096-byte sectors.
   - `systemd-boot` (`BOOTAA64.EFI`) **requires the uncompressed PE-COFF EFI-stub `Image`** (`CONFIG_EFI_STUB=y`); `Image.gz` fails with `Not a PE-COFF file`.
-  - Because `userdata` holds a nested 4096-byte-sector GPT disk (`OMARCHY_EFI` FAT32 + `OMARCHY_ROOT` ext4), the initramfs needs a hook (`losetup -Pf --direct-io=on --sector-size 4096` on `/dev/disk/by-partlabel/userdata`) before root mount.
-  - Expanding partition 2 online with `sfdisk -N 2 /dev/loop0` + `partx -u /dev/loop0` + `resize2fs /dev/loop0p2` cleanly grows `/` to `105 GiB` (`97 GiB` free).
+  - Because `userdata` holds a nested 4096-byte-sector GPT disk (`OMARCHY_EFI` FAT32 + `OMARCHY_ROOT` ext4), the initramfs needs a hook (`losetup -Pf --direct-io=on --sector-size 4096` on `/dev/disk/by-partlabel/userdata`) after setting all other UFS partitions read-only.
+  - Expanding partition 2 online with `sfdisk -N 2 /dev/loop0` + `partx -u /dev/loop0` + `resize2fs /dev/loop0p2` cleanly grew `/` to `105 GiB` (`97 GiB` free).
 
 ### 2. Firmware Loading (`msm-firmware-loader` + `make-dynpart-mappings`) `[V]`
 
-- `msm-firmware-loader` `1.10.0` (with `make-dynpart-mappings` `10.2.4` built for `aarch64` so `vendor` inside `super` mounts) ran cleanly before `systemd-udevd`, mounting `apnhlos`, `dsp`, `modem`, `persist`, `persist-fastrpc`, and `vendor` read-only and exposing `/run/msm-firmware-loader/target`.
+- `msm-firmware-loader` `1.10.0` (with `make-dynpart-mappings` `10.2.4` built for `aarch64` so `vendor` inside `super` mounts) ran cleanly before `systemd-udevd`, mounting `apnhlos`, `dsp`, `modem`, and `vendor` read-only and exposing `/run/msm-firmware-loader/target` (`persist` excluded after the storage-guard update above).
 - Both `cdsp` (`remoteproc1`) and `adsp` (`remoteproc2`) booted cleanly at early boot.
-- `remoteproc0` (`modem`) stayed `offline` until Qualcomm userspace daemons (`libqrtr`, `rmtfs -r -P -s`, `pd-mapper`, `tqftpserv`) were installed and started; `rmtfs` automatically booted `modem.mbn` using `modemst1` (`sda1`), `modemst2` (`sda2`), `fsc` (`sda3`), and `fsg` (`sdf1`).
+- `remoteproc0` (`modem`) stayed `offline` until Qualcomm userspace daemons (`libqrtr`, `rmtfs -r -P -s`, `pd-mapper`, `tqftpserv`) were installed and started; `rmtfs -r` keeps modem EFS writes in RAM and boots `modem.mbn` using read-only `modemst1` (`sda1`), `modemst2` (`sda2`), `fsc` (`sda3`), and `fsg` (`sdf1`).
 
 ### 3. Display, Touch, and 3D GPU `[V]`
 
-- Panel `samsung,s6e3fc3-ams646yd04` came up cleanly as `DSI-1` at **`1080×2400 @ 90.00 Hz`** (60 Hz mode also enumerated).
+- Panel `samsung,s6e3fc3-ams646yd04` came up cleanly as `DSI-1` at **`1080×2400 @ 90.00 Hz`** (60 Hz mode also enumerated and tested).
 - Touchscreen `stmfts` (`i2c-7/7-0049`, `CONFIG_TOUCHSCREEN_STMFTS_FTS5CU56A=y`) worked out of the box in Wayland/Hyprland.
-- Adreno 618 loaded `qcom/a630_sqe.fw` and `qcom/a630_gmu.bin` via `msm_dpu` DRM (`msm 1.12.0`). Hyprland `0.57.2` + `mesa` + `vulkan-freedreno` (`Qualcomm Turnip Adreno (TM) 618`) rendered smoothly at 90 Hz.
+- Adreno 618 loaded `qcom/a630_sqe.fw` and `qcom/a630_gmu.bin` via `msm_dpu` DRM (`msm 1.12.0`). Hyprland + `mesa` + `vulkan-freedreno` (`Qualcomm Turnip Adreno (TM) 618`) rendered smoothly.
 - Note from postmarketOS wiki (not yet re-tested): changing OLED brightness may trigger artifacts; avoid enabling automatic brightness until tested.
 
 ### 4. Wi-Fi (`ath10k_snoc` / WCN3990) `[V]`
 
 - Once `rmtfs`, `pd-mapper`, and `tqftpserv` booted `modem`, `ath10k_snoc` initialized QMI (`chip_id 0x150`, `board_id 0xff`, `WLAN.HL.3.2.2-00715-QCAHLSWMTPLZ-1`).
-- **Critical `board-2.bin` finding:** Upstream `linux-firmware-atheros` does not contain the `a52q` board entry, and `sm7125-mainline/firmware-qcom-sm7125-ath10k`'s `board-2.json` only lists `bus=snoc,qmi-board-id=ff,qmi-chip-id=150,variant=samsung_a52q` — whereas `ath10k_snoc` on `6.14.7-sm7125+` actually requests **`bus=snoc,qmi-board-id=ff,qmi-chip-id=150`** (without `,variant=samsung_a52q`).
-- Encoding `bdwlan-a52q-a72q.bin` with both names in `/usr/lib/firmware/ath10k/WCN3990/hw1.0/board-2.bin` (and copying raw `bdwlan-a52q-a72q.bin` as `board.bin`) brought up **`wld0`** cleanly on reboot, scanning both 2.4 GHz and 5 GHz WPA2 networks at 100% signal.
+- **Critical `board-2.bin` finding:** Upstream `linux-firmware-atheros` does not contain the `a52q` board entry, and `sm7125-mainline/firmware-qcom-sm7125-ath10k`'s `board-2.json` only lists `bus=snoc,qmi-board-id=ff,qmi-chip-id=150,variant=samsung_a52q` — whereas `ath10k_snoc` on `6.14.7-sm7125+` requests **`bus=snoc,qmi-board-id=ff,qmi-chip-id=150`** (without `,variant=samsung_a52q`).
+- Encoding `bdwlan-a52q-a72q.bin` with both names in `/usr/lib/firmware/ath10k/WCN3990/hw1.0/board-2.bin` (and copying raw `bdwlan-a52q-a72q.bin` as `board.bin`) brought up **`wld0`** cleanly on reboot, connecting to WPA2 Wi-Fi on 2.4 GHz and 5 GHz.
 - Note: retrying `modprobe -r ath10k_snoc && modprobe ath10k_snoc` without rebooting after an initial failed board fetch fails with `host capability request rejected: 90`; always test after a clean reboot.
 
 ### 5. Bluetooth (`hci0` / WCN399x) `[V]`

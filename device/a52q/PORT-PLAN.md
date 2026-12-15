@@ -9,9 +9,9 @@ Bring Samsung Galaxy A52 4G (`SM-A525F`, Qualcomm Snapdragon 720G / `SM7125`) fr
 
 - [x] **M0 — Bootloader & Storage:** U-Boot (`sm7125-samsung-a52q`) + `emptyDTBO.img` + disabled `vbmeta` + UEFI `systemd-boot` booting 4K-sector GPT rootfs inside UFS `userdata` (expanded to full 105 GiB).
 - [x] **M1 — Display, Touch, GPU, USB SSH:** 90 Hz `s6e3fc3` OLED, `stmfts` touch, Adreno 618 Turnip/Freedreno, Hyprland 0.57.2, Firefox/Chromium, USB ConfigFS ECM (`172.16.42.1`).
-- [x] **M2 — Wireless & Firmware:** `msm-firmware-loader` + `make-dynpart-mappings`, `qrtr` + `rmtfs` + `pd-mapper` + `tqftpserv`, `ath10k_snoc` Wi-Fi (`wld0`, 2.4 & 5 GHz), Bluetooth `hci0` with persistent public BD_ADDR.
+- [x] **M2 — Wireless, Storage Guard, and `omamobile-shell`:** `msm-firmware-loader` (`persist` excluded) + `make-dynpart-mappings`, `blockdev --setro` initramfs guard (`76 partitions; only userdata writable`), `qrtr` + `rmtfs -r -P -s` + `pd-mapper` + `tqftpserv`, `ath10k_snoc` Wi-Fi (`wld0`, connected), Bluetooth `hci0`, and full `omamobile-shell` (`0.2.180-1`) + `omarchy` (`4.5.0-3`) + `qt6-imageformats` verified live.
 - [ ] **M3 — Kernel Alignment (`linux-omamobile`):** Enable `CONFIG_SECURITY_LANDLOCK=y` (so `pacman` sandboxing works natively) and evaluate rebasing `sm7125-samsung-a52q` patches onto `derekross/linux-omamobile` (`v7.3+`).
-- [ ] **M4 — `omamobile-shell` & Device Package (`omamobile-device-a52q`):** Package the `a52q` initramfs subpartition hook, `ath10k` `board-2.bin` builder/hook, `a52-bt-addr.service`, and Galaxy A52 ALSA UCM2 configs alongside `omamobile-shell`.
+- [ ] **M4 — Device Package (`omamobile-device-a52q`):** Package the `a52q` initramfs storage-guard + subpartition hook, `ath10k` `board-2.bin` helper, `a52-bt-addr.service`, Galaxy A52 ALSA UCM2 configs, and a systemd drop-in on the shared `rmtfs` package for `-r -P -s`.
 - [ ] **M5 — Audio & Brightness Verification:** Test stereo speaker & headset jack audio via PipeWire + `omamobile-audio`; investigate OLED brightness artifact report.
 - [ ] **M6 — Suspend & Power Baseline:** Measure `s2idle` standby drain, wake sources (Power button / touch), and Wi-Fi reconnect after resume.
 - [ ] **M7 — Modem & Sensors:** Test ModemManager over QRTR/QMI for SMS and mobile data; evaluate `hexagonrpcd` + `libssc` sensor bring-up.
