@@ -7,6 +7,38 @@ Newest first. All `[V]` entries were observed on real `SM-A525F/DS` (`a52qnseea`
 
 ---
 
+## 2026-12-17 (Update 3) — Whole-Disk `sda` Lockdown, Hardware QMI-LOC GNSS, and 12 MP Camera (`s5k3l6xx`)
+
+*All work below stayed strictly inside `userdata` (nested `/boot` + `/`) — no Android/UFS partitions were written.*
+
+### 1. Whole-Disk LUN 0 (`/dev/sda`) Lockdown `[V]`
+
+- Updated `/etc/initcpio/hooks/a52-subparts` to remove the main LUN whole-disk node (`rm -f /dev/sda`) immediately after `losetup` attaches `userdata`, and rebuilt `/boot/initramfs-sm7125.img`.
+- Installed `/etc/udev/rules.d/10-omamobile-storage.rules` (matching `omamobile-device-r8q` / `cheetah`):
+  - `SUBSYSTEM=="block", KERNEL=="sda", MODE="0000", ENV{UDISKS_IGNORE}="1"`
+  - `SUBSYSTEM=="block", KERNEL=="sd[a-f][0-9]*", ENV{ID_PART_ENTRY_NAME}!="userdata", ENV{UDISKS_IGNORE}="1"`
+- Verified `/dev/sda` has permissions `b---------` (`0000`) and `UDISKS_IGNORE=1`.
+
+### 2. Rear 12 MP Ultrawide Camera (`s2mpb03` + `s5k3l6xx`) `[V]`
+
+- Mainline `6.14.7-sm7125+` already builds `camcc-sc7180`, `qcom-camss` (`qcom,sc7180-camss`), and `i2c-qcom-cci`. Added a clean `regmap` regulator module (`s2mpb03.ko`) for Samsung's 7-LDO camera sub-PMIC on `i2c-gpio` (`tlmm` GPIO 25 SDA / GPIO 26 SCL, addr `0x56`, detected `id=0x02`), ported `s5k3l6xx.ko` from `derekross/linux-omamobile` (with `devm_clk_get` for 6.14) + `v4l2-cci.ko`, and wired `&camss` `port@3` + `&cci0_i2c1` (`camera@2d`) in `sm7125-samsung-a52q.dts` (`CAM_CC_MCLK2_CLK` 19.2 MHz on GPIO 15, `TITAN_TOP_GDSC`, reset GPIO 29, AVDD GPIO 65, VIO `s2mpb03-ldo3`).
+- **`MIPI_SEL` finding (GPIO 66):** Rear Ultrawide and Rear Macro share `csiphy3` via a MIPI switch on `tlmm` GPIO 66. Driving GPIO 66 **LOW** routes `s5k3l6xx` to `csiphy3` (HIGH yields 0 frames).
+- **Orientation & SoftISP:** `rotation = <270>` + `orientation = <1>` confirmed upright in `omacam` (`rotation = <90>` was upside down, matching `r8q`). Installed `/etc/udev/rules.d/70-omamobile-dma-heap.rules`, `LIBCAMERA_SOFTISP_MODE=cpu`, and `~/.config/omacam/lenses.toml` (`4200×3120` preview & still).
+- Verified `s5k3l6xx 21-002d: identified Samsung S5K3L6 (id 0x30c6 rev 0xb0)`, `cam -l` lists `/base/soc@0/cci@ac4a000/i2c-bus@1/camera@2d`, `cam -c 1 -s width=4200,height=3120 --capture=5` streams debayered frames at **~20 fps**, and live viewfinder confirmed upright in `omacam`.
+
+### 3. Hardware GNSS (Qualcomm QMI-LOC over QRTR) & GeoClue `[V]`
+
+- `qrtr-lookup` exposed the modem's QMI Location service (`Service 16`, version 2, node 0) with no vendor chroot needed.
+- **Unlock finding:** `QMI_LOC_START_REQ` initially failed with `QMI protocol error (46): GeneralError` until `engine-lock` was set to `none` (`--loc-set-engine-lock=none`, `standalone` operation mode, UTC time injection, NMEA types `gga|rmc|gsa|gsv`). Once unlocked, `qmicli` / native `libqmi`+`libqrtr` GI reported **34 GNSS satellites** and streamed live `$GPGGA`/`$GPRMC`/`$GPGSA`/`$GPGSV` NMEA sentences.
+- Wired an on-demand socket-activated `libqmi`+`libqrtr` Python bridge (`omamobile-gnss-nmea.socket` → `/run/omamobile-gnss/nmea.sock`, stopping QMI-LOC cleanly 5 s after idle), installed `libnotify` (which fixed the previously failing GeoClue demo agent), configured GeoClue BeaconDB + allow-list, and exposed an `omamobile-gnss` CLI + polkit rule for the Quick Settings Location tile.
+
+### 4. Wallpaper Probe & Memory Stability (`imagemagick` + `zram`) `[V]`
+
+- `omarchy-shell`'s `Background.qml` invokes `magick identify` on boot to probe wallpaper dimensions; installing `imagemagick` fixed missing wallpapers after reboot.
+- Enabled `zram-generator` (`zram-size = ram / 2`, `compression-algorithm = zstd`, `2.7 GiB` compressed swap) matching `omamobile-device-r8q`.
+
+---
+
 ## 2026-12-15 (Update 2) — UFS Storage Guard, Full Partition Backup, Way Back, and `omamobile-shell`
 
 ### 1. UFS Storage Guard (`blockdev --setro`) and Unmounted `persist` `[V]`
@@ -60,7 +92,7 @@ Every write performed on this `SM-A525F/DS` (`<serial>`) on `2026-12-15`:
      --BOOT boot.img
    ```
 5. On reboot, enter Samsung stock recovery (**Volume Up + Power** with USB connected) and select **Wipe data / factory reset** so stock Android recreates encrypted `userdata` cleanly.
-6. Note that `efs`, `sec_efs`, `persist`, `modemst1/2`, `fsc`, `fsg`, and `super` were never modified, and the offline SHA256-verified backup holds raw copies of all 74 non-`userdata`/non-`super` partitions.
+6. Note that `efs`, `sec_efs`, `persist`, `modemst1/2`, `fsc`, `fsg`, and `super` were never written by hand (only `persist` was mounted `ro` by `msm-firmware-loader` before the storage guard removed it), and the offline SHA256-verified backup holds raw copies of all 74 non-`userdata`/non-`super` partitions.
 
 ---
 
