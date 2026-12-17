@@ -30,6 +30,7 @@ Newest first. All `[V]` entries were observed on real `SM-A525F/DS` (`a52qnseea`
 
 - `qrtr-lookup` exposed the modem's QMI Location service (`Service 16`, version 2, node 0) with no vendor chroot needed.
 - **Unlock finding:** `QMI_LOC_START_REQ` initially failed with `QMI protocol error (46): GeneralError` until `engine-lock` was set to `none` (`--loc-set-engine-lock=none`, `standalone` operation mode, UTC time injection, NMEA types `gga|rmc|gsa|gsv`). Once unlocked, `qmicli` / native `libqmi`+`libqrtr` GI reported **34 GNSS satellites** and streamed live `$GPGGA`/`$GPRMC`/`$GPGSA`/`$GPGSV` NMEA sentences.
+- **RAM-only NV note:** Although the modem normally stores `engine-lock` in its own NV, `rmtfs -r` keeps all modem EFS writes in RAM and the UFS storage guard keeps `modemst1`, `modemst2`, `fsc`, and `fsg` read-only — so nothing is written to flash and the lock resets on every reboot. The on-demand bridge re-applies `set_engine_lock(NONE)` at every start, which keeps the zero-flash-write record exact (and means `rmtfs` must stay on `-r`).
 - Wired an on-demand socket-activated `libqmi`+`libqrtr` Python bridge (`omamobile-gnss-nmea.socket` → `/run/omamobile-gnss/nmea.sock`, stopping QMI-LOC cleanly 5 s after idle), installed `libnotify` (which fixed the previously failing GeoClue demo agent), configured GeoClue BeaconDB + allow-list, and exposed an `omamobile-gnss` CLI + polkit rule for the Quick Settings Location tile.
 
 ### 4. Wallpaper Probe & Memory Stability (`imagemagick` + `zram`) `[V]`
